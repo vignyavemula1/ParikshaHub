@@ -83,7 +83,11 @@ services:
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 5s, retries: 30 }
 
   minio:
-    image: minio/minio:latest
+    # MinIO no longer publishes minio/minio (Docker Hub) or a public quay.io image (Sept 2026).
+    # Chainguard's maintained build of the same server is used instead. It runs as a non-root
+    # user by default; root here avoids permission errors on the named volume.
+    image: cgr.dev/chainguard/minio:latest
+    user: "0:0"
     restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]
     environment:

@@ -9,3 +9,7 @@ coverage/
 reports/*.json
 !reports/.gitkeep
 scratch/
+start-log.txt
+seeder-log.txt
+seeder-state.txt
+*.bundle

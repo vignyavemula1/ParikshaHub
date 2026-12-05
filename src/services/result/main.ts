@@ -5,6 +5,7 @@ import { withInbox, withTx } from '../../common/tx.ts';
 import { emitEvent } from '../../common/outbox.ts';
 import { consume, purgeQueues } from '../../common/rabbit.ts';
 import { QUEUES } from '../../common/topology.ts';
+import { upcast } from '../../common/events.ts';
 import { clock } from '../../common/clock.ts';
 import { config } from '../../common/config.ts';
 import { DEPARTMENTS } from '../../common/domain.ts';
@@ -121,6 +122,7 @@ app.post('/internal/seed-departments', requireInternal, ah(async (req, res) => {
   }
   res.json({ departments: DEPARTMENTS.length, vacanciesEach: per });
 }));
+app.get('/internal/candidate/:id', requireInternal, ah(async (req, res) => res.json((await pool.query('select * from candidates where candidate_id = $1', [req.params.id])).rows[0] ?? null)));
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query('truncate candidates, departments, runs_seen, run_scores, revisions, revision_entries, department_deliveries, outbox, processed_messages');
   await pool.query('alter sequence revisions_number_seq restart with 1');
@@ -133,6 +135,8 @@ await consume(QUEUES.resultEvents, async (msg) => {
   await withInbox(pool, 'result', msg.id, async (c) => {
     const d = msg.data;
     if (msg.type === 'candidate.registered') {
+      // On v2; v1 messages (dual-published, or from a producer still on v1) are upcast. Inserts are idempotent.
+      Object.assign(d, upcast(msg.type, msg.version, msg.data, 2));
       await c.query(`insert into candidates (candidate_id, roll_number, full_name, dob, dept_code) values ($1,$2,$3,$4,$5) on conflict do nothing`,
         [d.candidateId, d.rollNumber, d.fullName, d.dob, d.deptCode]);
     } else if (msg.type === 'evaluation.scores_batch') {

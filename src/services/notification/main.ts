@@ -50,6 +50,7 @@ app.get('/internal/invariants', requireInternal, ah(async (req, res) => {
   res.json({ key, duplicateRows: dup.rowCount, ...perKey.rows[0], candidatesNotDelivered: notDelivered.rowCount });
 }));
 app.post('/internal/sweep', requireInternal, ah(async (_req, res) => res.json({ fellBack: await sweep() })));
+app.get('/internal/contacts/:id', requireInternal, ah(async (req, res) => res.json((await pool.query('select * from contacts where candidate_id = $1', [req.params.id])).rows[0] ?? null)));
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query('truncate contacts, notifications, alerts, outbox, processed_messages');
   await purgeQueues([QUEUES.notificationEvents.name, QUEUES.notifySms.name, QUEUES.notifyWhatsapp.name]);

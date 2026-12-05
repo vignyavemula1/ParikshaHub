@@ -4,6 +4,7 @@ import { createApp, ah, requireRole, requireInternal } from '../../common/http.t
 import { withInbox, withTx } from '../../common/tx.ts';
 import { consume, purgeQueues } from '../../common/rabbit.ts';
 import { QUEUES } from '../../common/topology.ts';
+import { upcast } from '../../common/events.ts';
 import { clock } from '../../common/clock.ts';
 import { BUCKETS, ensureBucket, objectExists } from '../../common/s3.ts';
 import { enqueueJob } from '../../common/outbox.ts';
@@ -81,6 +82,7 @@ app.get('/internal/cards', requireInternal, ah(async (req, res) => {
   res.json(r.rows);
 }));
 
+app.get('/internal/candidate/:id', requireInternal, ah(async (req, res) => res.json((await pool.query('select * from candidate_proj where candidate_id = $1', [req.params.id])).rows[0] ?? null)));
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query('truncate candidate_proj, seat_proj, admit_cards, settings, outbox, processed_messages');
   await purgeQueues([QUEUES.admitcardEvents.name, QUEUES.admitcardGenerate.name]);
@@ -94,6 +96,8 @@ await consume(QUEUES.admitcardEvents, async (msg) => {
   await withInbox(pool, 'admitcard', msg.id, async (c) => {
     const d = msg.data;
     if (msg.type === 'candidate.registered') {
+      // On v2; v1 messages (dual-published, or from a producer still on v1) are upcast. Inserts are idempotent.
+      Object.assign(d, upcast(msg.type, msg.version, msg.data, 2));
       await c.query(`insert into candidate_proj (candidate_id, roll_number, full_name, dob, photo_key, photo_version) values ($1,$2,$3,$4,$5,$6)
          on conflict (candidate_id) do nothing`, [d.candidateId, d.rollNumber, d.fullName, d.dob, d.photoKey, d.photoVersion ?? 0]);
     } else if (msg.type === 'candidate.photo_updated') {

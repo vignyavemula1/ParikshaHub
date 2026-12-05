@@ -6,6 +6,7 @@ import { emitEvent } from '../../common/outbox.ts';
 import { clock } from '../../common/clock.ts';
 import { BUCKETS, getObject, putObject } from '../../common/s3.ts';
 import { log } from '../../common/logger.ts';
+import { faults } from '../../common/faults.ts';
 import { renderPdf } from './cards.ts';
 
 // Admit card worker. Scale it with `docker compose up --scale admitcard-worker=N`.
@@ -28,6 +29,8 @@ await consume(QUEUES.admitcardGenerate, async (msg) => {
   const card = r.rows[0];
   if (!card || card.status !== 'pending') return; // stale or duplicate job
   await pool.query('update admit_cards set attempts = attempts + 1 where candidate_id = $1 and version = $2', [candidateId, version]);
+  const f = await faults.get<any>('admitcard');
+  if (f.slowMs) await new Promise((r) => setTimeout(r, f.slowMs)); // fault switch: slow generation (scenarios 5, 6)
   const photo = card.snapshot.photoKey ? await getObject(BUCKETS.photos, card.snapshot.photoKey).catch(() => null) : null;
   const pdf = await renderPdf(card, photo, verifyBase);
   const key = `cards/${candidateId}/v${version}.pdf`;

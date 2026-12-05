@@ -110,30 +110,40 @@ export async function finaliseRun(pool: pg.Pool, runId: string) {
       [runId, { shifts: shiftStats, overall, formula: '(raw - shift_mean) / shift_sd * overall_sd + overall_mean, rounded half away from zero to 2dp', injectedFault: f.normalisationBug ?? null }]);
     const normVersionId = nv.rows[0].id as number;
 
-    // Previous completed run, to explain what changed for each candidate.
-    const prev = (await c.query(`select id, key_versions, norm_version_id from runs where status in ('completed','superseded') and completed_at is not null order by completed_at desc limit 1`)).rows[0];
-    const prevScores = new Map<string, any>();
+    // What to compare against, per shift, to explain "why did my marks change": the most recent
+    // completed run that used a DIFFERENT key version for that shift (e.g. the provisional key).
+    // For a re-normalisation (same keys) it is the base run that was re-normalised.
+    const done = (await c.query(`select id, key_versions, norm_version_id from runs where status in ('completed','superseded') and completed_at is not null order by completed_at desc`)).rows;
+    const prevByShift = new Map<number, any>();
+    for (const s of EXAM.shifts) {
+      const p = run.base_run_id ? done.find((r: any) => r.id === run.base_run_id)
+        : done.find((r: any) => r.key_versions[s] !== run.key_versions[s]) ?? done[0];
+      if (p) prevByShift.set(s, p);
+    }
+    const prev = done[0];
+    const prevScores = new Map<string, any>(); // `${runId}:${serial}` -> previous score
     const keysByVersion = new Map<string, KeyEntry[]>();
     const loadKey = async (shift: number, version: number) => {
       const k = `${shift}:${version}`;
       if (!keysByVersion.has(k)) keysByVersion.set(k, (await c.query('select answers from answer_keys where shift = $1 and version = $2', [shift, version])).rows[0].answers);
       return keysByVersion.get(k)!;
     };
-    if (prev) {
-      const ps = await c.query(`select s.serial, s.raw, s.outcomes, s.key_version, m.normalised from scores s join marks m using (run_id, serial) where s.run_id = $1`, [prev.id]);
-      for (const p of ps.rows) prevScores.set(p.serial, p);
+    for (const p of new Set(prevByShift.values())) {
+      const ps = await c.query(`select s.serial, s.raw, s.outcomes, s.key_version, m.normalised from scores s join marks m using (run_id, serial) where s.run_id = $1`, [p.id]);
+      for (const x of ps.rows) prevScores.set(`${p.id}:${x.serial}`, x);
     }
 
     const entries: any[] = [];
     const markRows: [string, string, string, number, any][] = [];
     for (const r of rows) {
       const normalised = normalise(r.rawN, shiftStats[r.shift], overall);
-      const p = prevScores.get(r.serial);
+      const pr = prevByShift.get(r.shift);
+      const p = pr ? prevScores.get(`${pr.id}:${r.serial}`) : undefined;
       let explanation: any = null;
       if (p) {
         const changes = p.outcomes !== r.outcomes ? explainChange(r.responses, { outcomes: p.outcomes, key: await loadKey(r.shift, p.key_version) }, { outcomes: r.outcomes, key: await loadKey(r.shift, r.key_version) }) : [];
-        explanation = { previousRunId: prev.id, previousRaw: Number(p.raw), previousNormalised: Number(p.normalised), previousKeyVersion: p.key_version, previousNormVersion: prev.norm_version_id, changes,
-          normalisationChanged: prev.norm_version_id !== normVersionId };
+        explanation = { previousRunId: pr.id, previousRaw: Number(p.raw), previousNormalised: Number(p.normalised), previousKeyVersion: p.key_version, previousNormVersion: pr.norm_version_id, changes,
+          normalisationChanged: pr.norm_version_id !== normVersionId };
       }
       markRows.push([runId, r.serial, r.candidate_id, normalised, explanation]);
       entries.push({ candidateId: r.candidate_id, rollNumber: r.roll_number, serial: r.serial, imageKey: r.image_key, imageSha256: r.image_sha256, shift: r.shift,

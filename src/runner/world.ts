@@ -87,7 +87,7 @@ export async function waitIngested(timeoutMs = 600_000) {
 }
 
 export async function closeAllShifts() {
-  const out = [];
+  const out: any[] = [];
   for (const s of EXAM.shifts) out.push(expectOk(await internal('exam', `/internal/close-shift/${s}`, { method: 'POST' }), `close shift ${s}`));
   await settle([QUEUES.evaluationEvents.name]);
   return out;

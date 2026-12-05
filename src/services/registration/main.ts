@@ -229,6 +229,22 @@ app.post('/internal/token', requireInternal, ah(async (req, res) => {
   res.json({ token: signToken({ sub: `runner-${b.role}`, role: (b.role ?? 'ops') as any, name: `runner (${b.role})`, deptCode: b.deptCode, hubId: 'ALL' }) });
 }));
 
+/** Scenario 17: behave like an old registration build that only knows candidate.registered v1. */
+app.post('/internal/register-legacy-v1', requireInternal, ah(async (req, res) => {
+  const b = RegisterBody.omit({ email: true, password: true }).parse(req.body);
+  const id = randomUUID();
+  const out = await withTx(pool, async (c) => {
+    const r = await c.query(`insert into candidates (id, roll_number, full_name, dob, phone, whatsapp_opt_in, district_prefs, needs_ground_floor, needs_scribe, fee_waiver, dept_code, applied_at)
+       values ($1, '26' || lpad(nextval('roll_seq')::text, 6, '0'), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning roll_number`,
+      [id, b.fullName, b.dob, b.phone, b.whatsappOptIn, b.districtPrefs, b.needsGroundFloor, b.needsScribe, b.feeWaiver, b.deptCode, clock.now()]);
+    const v1 = { candidateId: id, rollNumber: r.rows[0].roll_number, name: b.fullName, phone: b.phone, dob: b.dob, districtPrefs: b.districtPrefs,
+      needsGroundFloor: b.needsGroundFloor, needsScribe: b.needsScribe, feeWaiver: b.feeWaiver, deptCode: b.deptCode, appliedAt: clock.now().toISOString(), photoKey: null, photoVersion: 0, seedPrepaid: true };
+    await emitEvent(c, 'candidate.registered', 1, v1, { key: id });
+    return { candidateId: id, rollNumber: r.rows[0].roll_number };
+  });
+  res.json(out);
+}));
+
 app.get('/internal/candidates', requireInternal, ah(async (req, res) => {
   const limit = Math.min(1_000_000, Number(req.query.limit ?? 1_000_000));
   const r = await pool.query(`select id, roll_number, full_name, dob, phone, whatsapp_opt_in, fee_waiver, fee_status, needs_ground_floor, needs_scribe, dept_code,

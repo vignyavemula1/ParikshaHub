@@ -87,7 +87,9 @@ export async function control(action: 'kill' | 'stop' | 'start', service: string
     let ids = await containersFor(service);
     if (opts.one) ids = ids.slice(0, 1);
     for (const id of ids) {
-      if (action === 'kill') await docker('POST', `/containers/${id}/kill?signal=SIGKILL`);
+      // SIGKILL = a crash. Docker treats a kill as a manual stop and would not restart it,
+      // so we start it again, exactly as its restart policy would after a real crash.
+      if (action === 'kill') { await docker('POST', `/containers/${id}/kill?signal=SIGKILL`); setTimeout(() => void docker('POST', `/containers/${id}/start`), 2000); }
       if (action === 'stop') await docker('POST', `/containers/${id}/stop?t=2`);
       if (action === 'start') await docker('POST', `/containers/${id}/start`);
     }

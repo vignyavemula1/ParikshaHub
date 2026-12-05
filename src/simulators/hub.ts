@@ -63,13 +63,14 @@ async function uploadBatch(hubId: string, batchId: string, planned: Planned[], b
   const created = await api('POST', '/scan/batches', { hubId, batchId, sheets: manifest });
   if (created.status >= 400) throw new Error(`create batch failed ${created.status} ${JSON.stringify(created.body)}`);
   const already = new Set<string>(created.body.received ?? []);
-  let sent = 0;
-  for (const p of planned) {
-    if (already.has(p.serial)) continue;
-    if (breakAfter !== undefined && sent >= breakAfter) return { interrupted: true, sent };
-    await putSheet(hubId, batchId, p.serial, p.png);
-    sent++;
-  }
+  const todo = planned.filter((p) => !already.has(p.serial));
+  const limit = breakAfter === undefined ? todo.length : Math.min(breakAfter, todo.length);
+  // Upload with a few parallel connections, like a real hub uploader.
+  let next = 0; let sent = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (next < limit) { const p = todo[next++]; await putSheet(hubId, batchId, p.serial, p.png); sent++; }
+  }));
+  if (limit < todo.length) return { interrupted: true, sent };
   const done = await api('POST', `/scan/batches/${hubId}/${batchId}/complete`);
   return { interrupted: false, sent, complete: done.body };
 }
@@ -79,7 +80,7 @@ export function mountHub(app: express.Express) {
   app.post('/hub/run', ah(async (req, res) => {
     const b = z.object({
       seed: z.number().int(), district: z.string().default('ALL'), batchSize: z.number().int().min(1).default(200),
-      breakAfter: z.number().int().min(0).optional(), breakBatch: z.number().int().min(0).default(0),
+      breakAfter: z.number().int().min(0).optional(), breakFraction: z.number().min(0).max(1).optional(), breakBatch: z.number().int().min(0).default(0),
       duplicateBatch: z.boolean().default(false), corrupt: z.number().int().min(0).default(0), unreadable: z.number().int().min(0).default(0),
       onlyRolls: z.array(z.string()).optional(),
     }).parse(req.body);
@@ -100,8 +101,9 @@ export function mountHub(app: express.Express) {
         const batchId = `${hubId}-B${String(i / b.batchSize + 1).padStart(4, '0')}`;
         const planned = planBatch(b.seed, list.slice(i, i + b.batchSize), corrupt, unreadable);
         memory.set(`${hubId}/${batchId}`, planned);
-        const breakHere = b.breakAfter !== undefined && batchNo === b.breakBatch;
-        const out = await uploadBatch(hubId, batchId, planned, breakHere ? b.breakAfter : undefined);
+        const breakHere = (b.breakAfter !== undefined || b.breakFraction !== undefined) && batchNo === b.breakBatch;
+        const cut = b.breakFraction !== undefined ? Math.floor(planned.length * b.breakFraction) : b.breakAfter;
+        const out = await uploadBatch(hubId, batchId, planned, breakHere ? cut : undefined);
         report.push({ hubId, batchId, sheets: planned.length, ...out });
         if (b.duplicateBatch && batchNo === 0 && !out.interrupted) {
           const again = await uploadBatch(hubId, batchId, planned); // the same batch, uploaded twice

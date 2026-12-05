@@ -17,9 +17,13 @@ export function s3(): S3Client {
 }
 
 export async function ensureBucket(name: string) {
-  try { await s3().send(new HeadBucketCommand({ Bucket: name })); } catch {
-    try { await s3().send(new CreateBucketCommand({ Bucket: name })); } catch (e: any) {
-      if (!/BucketAlready/.test(e?.name ?? '')) throw e;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      try { await s3().send(new HeadBucketCommand({ Bucket: name })); return; } catch { /* create below */ }
+      try { await s3().send(new CreateBucketCommand({ Bucket: name })); return; } catch (e: any) { if (/BucketAlready/.test(e?.name ?? '')) return; throw e; }
+    } catch (err) {
+      if (attempt >= 60) throw err; // object store not up yet (container start-up order): retry for a minute
+      await new Promise((r) => setTimeout(r, 1000));
     }
   }
 }

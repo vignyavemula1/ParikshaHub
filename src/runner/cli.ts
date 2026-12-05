@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { SCENARIOS } from './scenarios.ts';
 import { checkInvariants, summarise, type Check } from './invariants.ts';
 import { lifecycleToDraft, releaseAdmitCards, waitAdmitcardsSettled, scheduleRevision } from './world.ts';
-import { api, expectOk, waitFor, setFaults } from './client.ts';
+import { api, internal, expectOk, waitFor, setFaults } from './client.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string, def: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : def; };
@@ -28,6 +28,11 @@ function printChecks(checks: Check[]) {
 }
 
 async function runDemo() {
+  if (args.includes('--if-empty')) {
+    const st = await api('/public/results/status').catch(() => null);
+    const cands = await internal('registration', '/internal/candidates?limit=1').catch(() => null);
+    if (st?.body?.published || (cands?.body?.length ?? 0) > 0) { console.log('Demo data already present; nothing to do.'); return; }
+  }
   console.log(bold('Loading demo data (seed 2026, 1500 candidates) ...'));
   const { draft } = await lifecycleToDraft({ seed: 2026, candidates: 1500, unreadable: 12, corrupt: 2, absent: 20 });
   await releaseAdmitCards(); await waitAdmitcardsSettled();

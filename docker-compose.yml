@@ -1,0 +1,212 @@
+# ParikshaHub - the whole platform with one command:
+#   docker compose up -d --build
+# Then open http://localhost:8080 (demo data loads automatically; see README for logins).
+#
+# Scale any worker:      docker compose up -d --scale admitcard-worker=4
+# Kill a component:      docker compose kill scoring-worker
+# Scenario runner:       docker compose run --rm runner 4          (or: all, 1,2,4,7,10, --seed 7 --scale 2)
+# Test suite:            docker compose run --rm tests
+# Load test:             docker compose run --rm loadtest
+name: parikshahub
+
+x-node-env: &node-env
+  PG_HOST: postgres
+  PG_USER: parikshahub
+  PG_PASSWORD: ${POSTGRES_PASSWORD:-parikshahub}
+  RABBIT_URL: amqp://parikshahub:${RABBITMQ_PASSWORD:-parikshahub}@rabbitmq:5672
+  RABBIT_MGMT_URL: http://parikshahub:${RABBITMQ_PASSWORD:-parikshahub}@rabbitmq:15672
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://minio:9000
+  S3_ACCESS_KEY: parikshahub
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-parikshahub-minio}
+  JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-me}
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-only-internal-token}
+  GATEWAY_WEBHOOK_SECRET: ${GATEWAY_WEBHOOK_SECRET:-dev-only-gateway-webhook-secret}
+  DEPARTMENT_MASTER_SECRET: ${DEPARTMENT_MASTER_SECRET:-dev-only-department-master-secret}
+  ALLOW_RESET: ${ALLOW_RESET:-true}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+  SMS_DLR_TIMEOUT_MS: ${SMS_DLR_TIMEOUT_MS:-60000}
+  REGISTRATION_URL: http://registration:4001
+  PAYMENT_URL: http://payment:4002
+  ALLOCATION_URL: http://allocation:4003
+  ADMITCARD_URL: http://admitcard:4004
+  EXAM_URL: http://exam:4005
+  EVALUATION_URL: http://evaluation:4006
+  RESULT_URL: http://result:4007
+  NOTIFICATION_URL: http://notification:4008
+  QUERY_URL: http://query:4009
+  AUDIT_URL: http://audit:4010
+  SIMULATORS_URL: http://simulators:4100
+  GATEWAY_URL: http://gateway:8080
+  PLATFORM_CALLBACK_BASE: http://gateway:8080
+  LOG_LEVEL: info
+
+x-node: &node
+  image: parikshahub:latest
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    minio: { condition: service_started }
+
+services:
+  # ---------------- infrastructure ----------------
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: parikshahub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-parikshahub}
+      POSTGRES_DB: postgres
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U parikshahub"], interval: 3s, timeout: 3s, retries: 30 }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, timeout: 3s, retries: 30 }
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: parikshahub
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-parikshahub}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+      - ./infra/rabbitmq.conf:/etc/rabbitmq/conf.d/20-parikshahub.conf:ro
+    ports: ["15672:15672"]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 5s, retries: 30 }
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: parikshahub
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-parikshahub-minio}
+    volumes: [miniodata:/data]
+    ports: ["9001:9001"]
+
+  # ---------------- platform services ----------------
+  gateway:
+    <<: *node
+    build: .
+    environment: { <<: *node-env, SERVICE_NAME: gateway, PORT: 8080 }
+    command: ["node", "dist/src/gateway/main.js"]
+    ports: ["8080:8080"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 5s, timeout: 3s, retries: 30 }
+  registration:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: registration, PORT: 4001 }
+    command: ["node", "dist/src/services/registration/main.js"]
+  payment:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: payment, PORT: 4002 }
+    command: ["node", "dist/src/services/payment/main.js"]
+  allocation:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: allocation, PORT: 4003 }
+    command: ["node", "dist/src/services/allocation/main.js"]
+  admitcard:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: admitcard, PORT: 4004 }
+    command: ["node", "dist/src/services/admitcard/main.js"]
+  exam:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: exam, PORT: 4005 }
+    command: ["node", "dist/src/services/exam/main.js"]
+  evaluation:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: evaluation, PORT: 4006 }
+    command: ["node", "dist/src/services/evaluation/main.js"]
+  result:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: result, PORT: 4007 }
+    command: ["node", "dist/src/services/result/main.js"]
+  notification:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: notification, PORT: 4008 }
+    command: ["node", "dist/src/services/notification/main.js"]
+  query:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: query, PORT: 4009 }
+    command: ["node", "dist/src/services/query/main.js"]
+  audit:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: audit, PORT: 4010 }
+    command: ["node", "dist/src/services/audit/main.js"]
+  simulators:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: simulators, PORT: 4100 }
+    command: ["node", "dist/src/simulators/main.js"]
+
+  # ---------------- workers (each kind scales on its own) ----------------
+  allocation-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: allocation-worker }
+    command: ["node", "dist/src/services/allocation/worker.js"]
+  admitcard-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: admitcard-worker }
+    command: ["node", "dist/src/services/admitcard/worker.js"]
+    deploy: { replicas: 2 }
+  ingest-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: ingest-worker }
+    command: ["node", "dist/src/services/exam/worker.js"]
+    deploy: { replicas: 2 }
+  scoring-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: scoring-worker }
+    command: ["node", "dist/src/services/evaluation/worker.js"]
+    deploy: { replicas: 2 }
+  department-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: department-worker }
+    command: ["node", "dist/src/services/result/worker.js"]
+  notification-worker:
+    <<: *node
+    environment: { <<: *node-env, SERVICE_NAME: notification-worker }
+    command: ["node", "dist/src/services/notification/worker.js"]
+
+  # ---------------- demo data (runs once, skips if data exists) ----------------
+  seeder:
+    image: parikshahub:latest
+    restart: "no"
+    environment: { <<: *node-env, SERVICE_NAME: seeder, RUNNER_QUIET: "0" }
+    command: ["npx", "tsx", "src/runner/cli.ts", "demo", "--if-empty"]
+    depends_on: { gateway: { condition: service_healthy } }
+
+  # ---------------- tools (docker compose run --rm <name>) ----------------
+  runner:
+    image: parikshahub:latest
+    profiles: ["tools"]
+    user: root
+    environment: { <<: *node-env, SERVICE_NAME: runner, CONTROL_MODE: docker, COMPOSE_PROJECT_NAME: parikshahub }
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock", "./reports:/app/reports"]
+    entrypoint: ["npx", "tsx", "src/runner/cli.ts"]
+    command: ["all"]
+  tests:
+    image: parikshahub:latest
+    profiles: ["tools"]
+    user: root
+    environment: { <<: *node-env, SERVICE_NAME: tests, CONTROL_MODE: docker, COMPOSE_PROJECT_NAME: parikshahub }
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    entrypoint: ["npx", "vitest", "run"]
+  loadtest:
+    image: parikshahub:latest
+    profiles: ["tools"]
+    environment: { <<: *node-env, SERVICE_NAME: loadtest }
+    volumes: ["./reports:/app/reports"]
+    entrypoint: ["npx", "tsx", "src/loadtest/result-lookup.ts"]
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+  miniodata:

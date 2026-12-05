@@ -223,7 +223,7 @@ export const SCENARIOS: Scenario[] = [
       await seedKeysAndDepartments(ctx.seed, count);
       await runAllocation('full'); await waitAllocationPropagated();
       await sendAttendance();
-      const hub = await hubRun({ seed: ctx.seed, batchSize: 100, breakAfter: 40, breakBatch: 0, duplicateBatch: false });
+      const hub = await hubRun({ seed: ctx.seed, batchSize: 100, breakFraction: 0.5, breakBatch: 0, duplicateBatch: false });
       const broken = hub.batches.find((b: any) => b.interrupted);
       const status = expectOk(await api(`/exam/scan/batches/${broken.hubId}/${broken.batchId}`, { token: await tokenFor('scanning_agency') }), 'batch status');
       const earlyComplete = await api(`/exam/scan/batches/${broken.hubId}/${broken.batchId}/complete`, { method: 'POST', token: await tokenFor('scanning_agency') });
@@ -234,14 +234,14 @@ export const SCENARIOS: Scenario[] = [
       const sheets = expectOk(await internal('exam', '/internal/sheets'), 'sheets') as any[];
       const serials = new Set(sheets.map((s) => s.serial));
       const ex = expectOk(await internal('exam', '/internal/invariants'), 'inv');
-      await closeAllShifts();
+      await finaliseKeys(); await closeAllShifts();
       const { runId } = await createFinalRun('scenario 7 scoring');
       const run = await waitRun(runId);
       const ev = expectOk(await internal('evaluation', `/internal/invariants?runId=${runId}`), 'ev');
       return { checks: [
-        check('interrupted batch: platform reported exactly the missing sheets', status.received.length === 40 && status.missing.length === broken.sheets - 40, { received: status.received.length, missing: status.missing.length }),
+        check('interrupted batch: platform reported exactly the missing sheets', status.received.length === broken.sent && status.missing.length === broken.sheets - broken.sent, { sent: broken.sent, received: status.received.length, missing: status.missing.length }),
         check('completing an incomplete batch is refused', earlyComplete.status === 409),
-        check('resume uploaded only the missing sheets and completed the batch', resumed.sent === broken.sheets - 40 && resumed.interrupted === false, resumed),
+        check('resume uploaded only the missing sheets and completed the batch', resumed.sent === broken.sheets - broken.sent && resumed.interrupted === false, resumed),
         check('re-uploads stored nothing twice: one sheet per serial', serials.size === sheets.length && sheets.length === count, { stored: sheets.length, expected: count, duplicateUploadsAbsorbed: sheets.reduce((s, x) => s + x.upload_count - 1, 0) }),
         check('every sheet scored exactly once', ev.scores === count && ev.duplicateScores === 0 && run.sheet_count === count, ev),
         check('no rolls with two counted sheets', ex.rollsWithMultipleReleasedSheets.length === 0),

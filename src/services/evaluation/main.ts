@@ -207,7 +207,7 @@ app.get('/internal/sheets/count', requireInternal, ah(async (_req, res) => res.j
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query(`truncate answer_keys, question_decisions, eval_sheets, runs, run_tasks, scores, normalisation_versions, marks, objections, objection_questions, outbox, processed_messages;
      update shift_status set closed = false, ready_count = null, checksum = null, generation = 0`);
-  await pool.query('alter sequence runs_number_seq restart with 1');
+  await pool.query('alter sequence runs_number_seq restart with 1; alter sequence normalisation_versions_id_seq restart with 1');
   await purgeQueues([QUEUES.evaluationEvents.name, QUEUES.scoringTasks.name, QUEUES.scoringFinalise.name]);
   res.json({ ok: true });
 }));

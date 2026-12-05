@@ -6,6 +6,7 @@ import { clock } from '../../common/clock.ts';
 import { config } from '../../common/config.ts';
 import { callJson, HttpError } from '../../common/http.ts';
 import { log } from '../../common/logger.ts';
+import { inNewTrace } from '../../common/trace.ts';
 
 // ---- Payment state machine ----------------------------------------------------
 //  created --(gateway accepted)--> pending --(success signal)--> success
@@ -144,7 +145,7 @@ export function startReconciler(pool: pg.Pool) {
     try {
       const r = await pool.query(`select id from payments where status in ('created','pending','unknown') and updated_at < $1 order by updated_at limit 200`,
         [new Date(clock.nowMs() - 10_000)]);
-      for (const row of r.rows) await reconcileOne(pool, row.id);
+      for (const row of r.rows) await inNewTrace(() => reconcileOne(pool, row.id));
     } catch (err) { log.error('reconciler error', { err }); }
     setTimeout(run, 3000);
   };
@@ -156,7 +157,7 @@ export function startRefundWorker(pool: pg.Pool) {
   const run = async () => {
     try {
       const due = await pool.query(`select * from refunds where status = 'pending' and next_attempt_at <= $1 order by created_at limit 100`, [clock.now()]);
-      for (const rf of due.rows) {
+      for (const rf of due.rows) await inNewTrace(async () => {
         try {
           const r = await callJson(`${config.urls.simulators}/gateway/refunds`, { body: { refundId: rf.id, orderId: rf.payment_id, amount: rf.amount }, timeoutMs: 3000 });
           if (r.status === 200 && (r.body.status === 'refunded')) {
@@ -170,7 +171,7 @@ export function startRefundWorker(pool: pg.Pool) {
           await pool.query('update refunds set attempts = attempts + 1, last_error = $2, next_attempt_at = $3 where id = $1',
             [rf.id, String(err?.message).slice(0, 300), new Date(clock.nowMs() + backoff)]);
         }
-      }
+      });
     } catch (err) { log.error('refund worker error', { err }); }
     setTimeout(run, 2000);
   };

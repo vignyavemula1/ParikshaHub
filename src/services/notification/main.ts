@@ -7,6 +7,7 @@ import { QUEUES } from '../../common/topology.ts';
 import { clock } from '../../common/clock.ts';
 import { upcast } from '../../common/events.ts';
 import { log } from '../../common/logger.ts';
+import { inNewTrace } from '../../common/trace.ts';
 import { notifyMany, fallback } from './logic.ts';
 
 const { sdb } = await bootstrap({ db: 'notification' });
@@ -64,7 +65,7 @@ async function sweep() {
   const due = await pool.query(`select * from notifications where status = 'sent' and ((channel = 'sms' and sent_at < $1) or (channel = 'whatsapp' and sent_at < $2)) limit 2000`,
     [new Date(now - SMS_DLR_TIMEOUT_MS), new Date(now - WA_RECEIPT_TIMEOUT_MS)]);
   for (const row of due.rows) {
-    await withTx(pool, async (c) => { if (await fallback(c, row, `no delivery receipt after ${row.channel === 'sms' ? SMS_DLR_TIMEOUT_MS : WA_RECEIPT_TIMEOUT_MS} ms`)) n++; });
+    await inNewTrace(() => withTx(pool, async (c) => { if (await fallback(c, row, `no delivery receipt after ${row.channel === 'sms' ? SMS_DLR_TIMEOUT_MS : WA_RECEIPT_TIMEOUT_MS} ms`)) n++; }));
   }
   return n;
 }

@@ -21,7 +21,7 @@ export function ResultView({ r }: { r: any }) {
           ]} />
         </div>
       </Card>
-      {(r.previous || changes.length > 0) && (
+      {(changes.length > 0 || (r.previous && (r.previous.raw !== r.raw || r.previous.normalised !== r.normalised))) && (
         <Card title="Why your marks changed" subtitle={r.previous ? `Compared with key v${r.previous.keyVersion} and normalisation #${r.previous.normVersionId}` : undefined}>
           {r.previous && (
             <p className="mb-3 text-sm text-slate-600">Raw marks <b className="tnum">{r.previous.raw}</b> → <b className="tnum">{r.raw}</b>; normalised <b className="tnum">{r.previous.normalised}</b> → <b className="tnum">{r.normalised}</b>.

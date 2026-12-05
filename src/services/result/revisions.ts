@@ -5,6 +5,7 @@ import { emitEvent, stageMany } from '../../common/outbox.ts';
 import { makeEnvelope, routingKeyOf } from '../../common/events.ts';
 import { clock } from '../../common/clock.ts';
 import { log } from '../../common/logger.ts';
+import { inNewTrace } from '../../common/trace.ts';
 import { buildMerit } from './merit.ts';
 
 type Exec = pg.PoolClient;
@@ -81,7 +82,7 @@ export async function insertEntries(c: Exec, revision: number, rows: { rank: num
 export async function publishDue(pool: pg.Pool) {
   await withTx(pool, async (c) => {
     const due = await c.query(`select * from revisions where status = 'scheduled' and publish_at <= $1 order by number for update skip locked`, [clock.now()]);
-    for (const rev of due.rows) {
+    for (const rev of due.rows) await inNewTrace(async () => {
       const prev = (await c.query(`select number from revisions where status = 'published' order by number desc limit 1`)).rows[0];
       await c.query(`update revisions set status = 'superseded' where status = 'published'`);
       await c.query(`update revisions set status = 'published', published_at = $2 where number = $1`, [rev.number, rev.publish_at]);
@@ -100,7 +101,7 @@ export async function publishDue(pool: pg.Pool) {
       await stageMany(c, evs);
       await queueDepartmentDeliveries(c, rev.number, prev?.number ?? null, rev.reason);
       log.info('revision published', { revision: rev.number, affected: ids.length });
-    }
+    });
   });
 }
 

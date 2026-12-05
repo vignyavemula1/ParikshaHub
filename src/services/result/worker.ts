@@ -4,6 +4,7 @@ import { clock } from '../../common/clock.ts';
 import { config } from '../../common/config.ts';
 import { departmentSecret } from '../../common/domain.ts';
 import { log } from '../../common/logger.ts';
+import { inNewTrace } from '../../common/trace.ts';
 import { withTx } from '../../common/tx.ts';
 import { emitEvent } from '../../common/outbox.ts';
 
@@ -30,7 +31,7 @@ async function deliverDue() {
     if (r.rowCount) await c.query(`update department_deliveries set next_attempt_at = $2 where id = any($1::uuid[])`, [r.rows.map((x: any) => x.id), new Date(clock.nowMs() + 30_000)]);
     return r.rows;
   });
-  for (const d of claimed) {
+  for (const d of claimed) await inNewTrace(async () => {
     const body = JSON.stringify(d.payload);
     const t = clock.nowMs();
     try {
@@ -50,7 +51,7 @@ async function deliverDue() {
       await pool.query(`update department_deliveries set attempts = attempts + 1, last_error = $2, next_attempt_at = $3 where id = $1`, [d.id, String(err?.message).slice(0, 300), new Date(clock.nowMs() + backoff)]);
       if (d.attempts === 3) log.warn('department delivery failing', { dept: d.dept_code, revision: d.revision, err: err?.message });
     }
-  }
+  });
   return claimed.length;
 }
 

@@ -11,3 +11,6 @@ export const currentTraceId = (): string => storage.getStore()?.traceId ?? 'no-t
 export const runWithTrace = <T>(traceId: string | undefined, fn: () => T): T =>
   storage.run({ traceId: traceId || newTraceId() }, fn);
 export const TRACE_HEADER = 'x-trace-id';
+
+/** Run background work (scheduler ticks, sweepers) under a fresh trace ID so everything it causes is traceable. */
+export const inNewTrace = <T>(fn: () => T): T => storage.run({ traceId: newTraceId() }, fn);

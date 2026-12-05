@@ -112,6 +112,7 @@ export async function resetPlatform(services: Svc[] = ALL_SERVICES) {
 }
 
 export async function clockSet(offsetMs: number) { return expectOk(await api('/ops/clock', { body: { offsetMs }, token: await tokenFor('ops') }), 'clock'); }
+export async function clockSetTo(at: Date) { return expectOk(await api('/ops/clock', { body: { setTo: at.toISOString() }, token: await tokenFor('ops') }), 'clock'); }
 export async function clockAdvance(ms: number) { return expectOk(await api('/ops/clock', { body: { advanceMs: ms }, token: await tokenFor('ops') }), 'clock'); }
 export async function setFaults(area: string, value: Record<string, unknown>) { return expectOk(await internal('simulators', `/faults/${area}`, { method: 'PUT', body: value }), 'faults'); }
 

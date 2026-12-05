@@ -63,6 +63,10 @@ async function main() {
       continue;
     }
     console.log('  scenario checks:'); printChecks(result.checks);
+    // Let notifications finish (receipts arrive late) before judging invariant 9.
+    for (const key of result.notificationKeys ?? []) {
+      await waitFor(`notifications for ${key} settled`, async () => { const s = (await internal('notification', `/internal/invariants?key=${key}`)).body; return s.in_flight === 0 && s.candidatesNotDelivered === 0; }, { timeoutMs: 240_000, intervalMs: 2000 }).catch(() => {});
+    }
     const inv = await checkInvariants({ notificationKeys: result.notificationKeys });
     console.log('  invariants:'); printChecks(inv);
     const ok = result.checks.every((c: Check) => c.ok) && inv.every((c) => c.ok);

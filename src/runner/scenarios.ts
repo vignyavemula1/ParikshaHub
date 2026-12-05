@@ -3,7 +3,7 @@
 // interfaces, injects the faults, and returns scenario-specific checks. The runner
 // then checks every global invariant as well (invariants.ts).
 import { randomUUID } from 'node:crypto';
-import { api, internal, expectOk, waitFor, sleep, candidateToken, tokenFor, control, setFaults, clockAdvance, settle, req, env } from './client.ts';
+import { api, internal, expectOk, waitFor, sleep, candidateToken, tokenFor, control, setFaults, clockAdvance, clockSetTo, settle, req, env } from './client.ts';
 import {
   setupWorld, runAllocation, allocationInvariants, releaseAdmitCards, waitAdmitcardsSettled, waitAllocationPropagated, seedKeysAndDepartments,
   expectedSheets, sendAttendance, hubRun, waitIngested, closeAllShifts, finaliseKeys, waitDraftForRun, scheduleRevision, lifecycleToDraft,
@@ -415,14 +415,16 @@ export const SCENARIOS: Scenario[] = [
       const clockNow = Date.parse(expectOk(await api('/ops/clock'), 'c').now);
       const publishAt = new Date(clockNow + 5 * 60_000); publishAt.setUTCSeconds(0, 0);
       await scheduleRevision(draft.number, publishAt);
-      const rev = expectOk(await internal('query', `/internal/revision/${draft.number}`), 'rev');
+      // The board schedules ahead of time; wait until the schedule has reached the public read model.
+      await waitFor('schedule visible in read model', async () => !!expectOk(await api('/public/results/status'), 's').nextScheduled, { timeoutMs: 60_000 });
+      const rev = await waitFor('revision fully staged', async () => { const r = expectOk(await internal('query', `/internal/revision/${draft.number}`), 'rev'); return r.entries.length === count ? r : false; });
       const sample = rev.entries.slice(0, 50);
       for (const s of ['evaluation', 'scoring-worker', 'result', 'department-worker', 'admitcard', 'exam']) await control('stop', s);
       log('stopped evaluation, scoring workers, result, exam and admit card services');
       // One second before the minute: nobody can see anything.
-      await clockAdvance(publishAt.getTime() - clockNow - 1000); await sleep(1500);
+      await clockSetTo(new Date(publishAt.getTime() - 1000)); await sleep(600);
       const before = await Promise.all(sample.map((e: any) => api(`/public/results/lookup?roll=${e.rollNumber}&dob=${String(e.dob).slice(0, 10)}`)));
-      await clockAdvance(1500); await sleep(1200);
+      await clockSetTo(new Date(publishAt.getTime() + 500)); await sleep(1200);
       const after = await Promise.all(sample.map((e: any) => api(`/public/results/lookup?roll=${e.rollNumber}&dob=${String(e.dob).slice(0, 10)}`)));
       // Peak-style burst with the scoring side still down.
       let errors = 0; let done = 0; const lat: number[] = [];
@@ -469,8 +471,8 @@ export const SCENARIOS: Scenario[] = [
     id: 14, title: 'Wrong normalisation found after publication: corrected revision, ranks change, every affected department told (one down for a day)',
     async run(ctx) {
       const count = n(ctx, 900);
-      await setFaults('evaluation', { normalisationBug: { shift: 2, meanOffset: 6 } });
-      const { draft, run } = await lifecycleToDraft({ seed: ctx.seed, candidates: count });
+      // Fault: a bug in the shift-2 normalisation (wrong shift mean) in the first published result.
+      const { draft, run } = await lifecycleToDraft({ seed: ctx.seed, candidates: count, afterReset: () => setFaults('evaluation', { normalisationBug: { shift: 2, meanOffset: 6 } }) });
       await setFaults('evaluation', {});
       await publishNow(draft.number);
       await waitFor('first department deliveries', async () => (expectOk(await internal('result', '/internal/deliveries'), 'd') as any[]).filter((d) => d.status === 'delivered').length >= 40, { timeoutMs: 120_000 });
@@ -582,8 +584,12 @@ export const SCENARIOS: Scenario[] = [
       // A registration build still on v1 (old producer) registers someone.
       const legacy = expectOk(await internal('registration', '/internal/register-legacy-v1', { body: { fullName: 'Legacy Producer', dob: '1999-09-09', phone: '9123456780', districtPrefs: ['D01', 'D02', 'D03'], deptCode: 'DEP02' } }), 'legacy');
       await settle([QUEUES.allocationEvents.name, QUEUES.notificationEvents.name, QUEUES.admitcardEvents.name, QUEUES.resultEvents.name]); await sleep(1500);
-      const ev = expectOk(await api(`/ops/events?type=candidate.registered`, { token: await tokenFor('ops') }), 'events') as any[];
-      const v1 = ev.filter((e) => e.version === 1).length, v2 = ev.filter((e) => e.version === 2).length;
+      const counts = await waitFor('audit has every registration event', async () => {
+        const c = expectOk(await internal('audit', '/internal/event-counts?type=candidate.registered'), 'counts') as any[];
+        const v1n = c.find((x) => x.version === 1)?.n ?? 0, v2n = c.find((x) => x.version === 2)?.n ?? 0;
+        return v1n >= 101 && v2n >= 100 ? { v1: v1n, v2: v2n } : false;
+      }, { timeoutMs: 30_000 }).catch(() => ({ v1: -1, v2: -1 }));
+      const { v1, v2 } = counts;
       const alloc = expectOk(await internal('allocation', '/internal/invariants'), 'a');
       return { checks: [
         check('new producer publishes both v2 and v1 during the migration; legacy producer only v1', v2 === 100 && v1 === 101, { v1, v2 }),

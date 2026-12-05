@@ -203,6 +203,7 @@ app.get('/internal/invariants', requireInternal, ah(async (req, res) => {
   const wrongKey = await pool.query(`select count(*)::int n from scores s where run_id = $1 and key_version <> ($2::jsonb ->> s.shift::text)::int`, [runId, run.key_versions]);
   res.json({ runId, status: run.status, final: run.final, sheetCount: run.sheet_count, ...counts.rows[0], duplicateScores: dup.rowCount, marksWithFullLineage: lineage.rows[0].n, scoresWithWrongKeyVersion: wrongKey.rows[0].n });
 }));
+app.get('/internal/sheets/count', requireInternal, ah(async (_req, res) => res.json((await pool.query(`select count(*) filter (where status = 'active')::int active, count(*)::int total from eval_sheets`)).rows[0])));
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query(`truncate answer_keys, question_decisions, eval_sheets, runs, run_tasks, scores, normalisation_versions, marks, objections, objection_questions, outbox, processed_messages;
      update shift_status set closed = false, ready_count = null, checksum = null, generation = 0`);

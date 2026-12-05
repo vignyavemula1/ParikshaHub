@@ -244,9 +244,12 @@ app.get('/internal/invariants', requireInternal, ah(async (_req, res) => {
   const multiReleased = await pool.query(`select roll_number, count(*)::int n from sheets where status = 'released' group by 1 having count(*) > 1`);
   const absentReleased = await pool.query(`select s.serial from sheets s join attendance a using (roll_number) where s.status = 'released' and a.status = 'absent'`);
   const stuck = await pool.query(`select status, count(*)::int n from sheets where status in ('received','queued') group by status`);
-  const manifestTotal = await pool.query(`select coalesce(sum(sheet_count),0)::int n from batches where status = 'complete'`);
+  // Distinct serials across all completed manifests (a rescan batch repeats serials on purpose), and any not stored.
+  const manifestTotal = await pool.query(`select count(distinct k)::int n from batches b, jsonb_object_keys(b.manifest) k where b.status = 'complete'`);
+  const missingFromManifests = await pool.query(`select count(*)::int n from (select distinct k from batches b, jsonb_object_keys(b.manifest) k where b.status = 'complete') m where not exists (select 1 from sheets s where s.serial = m.k)`);
   const sheetsTotal = await pool.query(`select count(*)::int n from sheets`);
-  res.json({ rollsWithMultipleReleasedSheets: multiReleased.rows, absentButReleased: absentReleased.rows, inFlight: stuck.rows, completedManifestSheets: manifestTotal.rows[0].n, storedSheets: sheetsTotal.rows[0].n });
+  const released = await pool.query(`select count(*)::int n from sheets where status = 'released'`);
+  res.json({ released: released.rows[0].n, rollsWithMultipleReleasedSheets: multiReleased.rows, absentButReleased: absentReleased.rows, inFlight: stuck.rows, completedManifestSheets: manifestTotal.rows[0].n, manifestSerialsNotStored: missingFromManifests.rows[0].n, storedSheets: sheetsTotal.rows[0].n });
 }));
 app.post('/internal/reset', requireInternal, ah(async (_req, res) => {
   await pool.query('truncate expected, batches, sheets, attendance, attendance_log, reviews, shift_closures, outbox, processed_messages');

@@ -44,8 +44,17 @@ export async function releaseAdmitCards() {
   return expectOk(await api('/admitcards/admin/release', { method: 'POST', token: await tokenFor('board_admin') }), 'release');
 }
 
+/** Wait until every downstream service has received every current seat (queue depth alone is not enough: events may still be in an outbox). */
 export async function waitAllocationPropagated() {
-  await sleep(500);
+  const alloc = expectOk(await internal('allocation', '/internal/allocations'), 'allocations') as any[];
+  const n = alloc.length;
+  const maxVersion = new Map(alloc.map((a) => [a.candidate_id, a.version]));
+  await waitFor(`all ${n} seats propagated`, async () => {
+    const exp = expectOk(await internal('exam', '/internal/expected-sheets?district=ALL'), 'expected') as any[];
+    const ac = expectOk(await internal('admitcard', '/internal/invariants'), 'ac');
+    return exp.length === n && ac.seated === n;
+  }, { timeoutMs: 300_000, intervalMs: 500 });
+  void maxVersion;
   await settle([QUEUES.admitcardEvents.name, QUEUES.examEvents.name, QUEUES.registrationEvents.name, QUEUES.queryEvents.name]);
 }
 
@@ -81,9 +90,11 @@ export async function hubRun(body: Record<string, unknown>) {
 export async function waitIngested(timeoutMs = 600_000) {
   await waitFor('all sheets ingested', async () => {
     const inv = expectOk(await internal('exam', '/internal/invariants'), 'exam inv');
-    return inv.inFlight.length === 0 ? inv : false;
+    if (inv.inFlight.length) return false;
+    // ...and evaluation has received every released sheet (events may still be in flight).
+    const ev = expectOk(await internal('evaluation', '/internal/sheets/count'), 'eval count');
+    return ev.active === inv.released ? inv : false;
   }, { timeoutMs, intervalMs: 1000 });
-  await settle([QUEUES.sheetIngest.name, QUEUES.evaluationEvents.name]);
 }
 
 export async function closeAllShifts() {
@@ -133,8 +144,9 @@ export async function scheduleRevision(revision: number, publishAt: Date, reason
 }
 
 /** Everything up to (not including) result publication, for scenarios that start late in the lifecycle. */
-export async function lifecycleToDraft(opts: { seed: number; candidates: number; unreadable?: number; corrupt?: number; absent?: number; keyChanges?: Parameters<typeof finaliseKeys>[0] }) {
+export async function lifecycleToDraft(opts: { seed: number; candidates: number; unreadable?: number; corrupt?: number; absent?: number; keyChanges?: Parameters<typeof finaliseKeys>[0]; afterReset?: () => Promise<unknown> }) {
   const w = await setupWorld({ seed: opts.seed, candidates: opts.candidates });
+  if (opts.afterReset) await opts.afterReset();
   await seedKeysAndDepartments(opts.seed, opts.candidates);
   await runAllocation('full');
   await waitAllocationPropagated();

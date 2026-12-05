@@ -34,6 +34,11 @@ app.get('/internal/events', requireInternal, ah(async (req, res) => {
   res.json(r.rows.map((x) => ({ seq: Number(x.seq), envelope: x.envelope })));
 }));
 
+app.get('/internal/event-counts', requireInternal, ah(async (req, res) => {
+  const r = await pool.query(`select type, version, count(*)::int n from event_log where exchange = 'events' and ($1::text is null or type = $1) group by 1,2 order by 1,2`, [req.query.type ?? null]);
+  res.json(r.rows);
+}));
+
 app.get('/ops/trace/:traceId', ops, ah(async (req, res) => {
   const r = await pool.query(`select seq, exchange, routing_key, type, version, producer, key, occurred_at, received_at, envelope->'data' as data
      from event_log where trace_id = $1 order by occurred_at, seq limit 2000`, [req.params.traceId]);

@@ -52,7 +52,7 @@ export async function checkInvariants(opts: { notificationKeys?: string[] } = {}
     const ex = expectOk(await internal('exam', '/internal/invariants'), 'exam inv');
     const ev = expectOk(await internal('evaluation', '/internal/invariants'), 'eval inv');
     const checks: Check[] = [
-      { invariant: '4a every uploaded sheet stored exactly once; one counted sheet per candidate', ok: ex.rollsWithMultipleReleasedSheets.length === 0 && ex.storedSheets >= ex.completedManifestSheets - 0, details: ex },
+      { invariant: '4a every uploaded sheet stored exactly once; one counted sheet per candidate', ok: ex.rollsWithMultipleReleasedSheets.length === 0 && ex.manifestSerialsNotStored === 0 && ex.storedSheets >= ex.completedManifestSheets, details: ex },
       { invariant: '4b no candidate marked absent has a sheet released for scoring', ok: ex.absentButReleased.length === 0, details: ex.absentButReleased.slice(0, 5) },
     ];
     if (ev.runId) {

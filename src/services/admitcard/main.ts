@@ -72,7 +72,8 @@ app.get('/internal/invariants', requireInternal, ah(async (req, res) => {
     const sample = await pool.query(`select object_key from admit_cards where status = 'generated' order by random() limit 50`);
     for (const r of sample.rows) if (!(await objectExists(BUCKETS.admitCards, r.object_key))) missingObjects++;
   }
-  res.json({ released, multipleLiveCards: multiLive.rows.length, seatedWithoutGeneratedCard: missing.rows.length, staleLiveCards: stale.rows.length,
+  const seated = (await pool.query('select count(*)::int n from seat_proj')).rows[0].n;
+  res.json({ released, seated, multipleLiveCards: multiLive.rows.length, seatedWithoutGeneratedCard: missing.rows.length, staleLiveCards: stale.rows.length,
     pending: (await pool.query(`select count(*)::int n from admit_cards where status = 'pending'`)).rows[0].n, ...versions.rows[0], missingObjects });
 }));
 

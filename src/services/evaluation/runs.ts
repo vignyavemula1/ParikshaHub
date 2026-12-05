@@ -79,7 +79,7 @@ export async function createRenormaliseRun(pool: pg.Pool, baseRunId: string, rea
        values ($1,'renormalise','scoring',$2,$3,$4,$5,$6,$7,0,0)`, [id, base.final, base.key_versions, base.generations, baseRunId, reason, base.sheet_count]);
     // The raw marks are carried over unchanged (same key versions): lineage stays explicit per run.
     await c.query(`insert into scores (run_id, serial, candidate_id, roll_number, shift, key_version, raw, correct, wrong, blank, multi, dropped_awarded, outcomes, scored_by)
-       select $1, serial, candidate_id, roll_number, shift, key_version, raw, correct, wrong, blank, multi, dropped_awarded, outcomes, 'carried-over:' || $2 from scores where run_id = $2`, [id, baseRunId]);
+       select $1, serial, candidate_id, roll_number, shift, key_version, raw, correct, wrong, blank, multi, dropped_awarded, outcomes, $3 from scores where run_id = $2::uuid`, [id, baseRunId, `carried-over:${baseRunId}`]);
     await enqueueJob(c, QUEUES.scoringFinalise.name, { runId: id }, { key: id });
     await emitEvent(c, 'evaluation.run_started', 1, { runId: id, kind: 'renormalise', baseRunId, final: base.final, reason }, { key: id });
     return { runId: id };

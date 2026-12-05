@@ -114,6 +114,17 @@ export function mountHub(app: express.Express) {
     res.json({ batches: report, corruptSerials: [...corrupt], unreadableSerials: [...unreadable], totalSheets: sheets.length });
   }));
 
+  /** Rescan: upload clean images for sheets whose earlier image was corrupt, in a new batch. */
+  app.post('/hub/rescan', ah(async (req, res) => {
+    const b = z.object({ seed: z.number().int(), serials: z.array(z.string()).min(1) }).parse(req.body);
+    const exp = (await callJson(`${config.urls.exam}/internal/expected-sheets?district=ALL`)).body as { rollNumber: string; shift: number; district: string }[];
+    const wanted = new Set(b.serials.map((s) => s.slice(2)));
+    const sheets = exp.filter((e) => wanted.has(e.rollNumber));
+    const planned = planBatch(b.seed, sheets, new Set(), new Set());
+    const batchId = `RESCAN-${Date.now()}`;
+    res.json(await uploadBatch(sheets[0]?.district ?? 'D01', batchId, planned));
+  }));
+
   /** Resume an interrupted batch: ask the platform which sheets it has, send the rest. */
   app.post('/hub/resume', ah(async (req, res) => {
     const { hubId, batchId } = z.object({ hubId: z.string(), batchId: z.string() }).parse(req.body);

@@ -76,14 +76,15 @@ export interface ReadResult {
   issues: string[];            // anything that needs a human (ambiguous marks, unreadable roll/shift)
 }
 
-export function readSheet(buf: Buffer): ReadResult {
+export function readSheet(buf: Buffer, opts: { ambiguousAsFilled?: boolean } = {}): ReadResult {
   let png: PNG;
   try { png = PNG.sync.read(buf); } catch (e: any) { throw new CorruptSheetError(`not a decodable PNG: ${e?.message}`); }
   if (png.width !== SHEET_W || png.height !== SHEET_H) throw new CorruptSheetError(`unexpected dimensions ${png.width}x${png.height}`);
   const at = (x: number, y: number) => png.data[(y * png.width + x) << 2];
   const mean = (p: Pt, size = BUBBLE) => { let s = 0; for (let y = p.y; y < p.y + size; y++) for (let x = p.x; x < p.x + size; x++) s += at(x, y); return s / (size * size); };
   if (mean({ x: 2, y: 2 }, 8) > 60 || mean({ x: SHEET_W - 10, y: 2 }, 8) > 60) throw new CorruptSheetError('fiducial marks missing (bad scan)');
-  const classify = (v: number) => (v < 100 ? 'filled' : v > 170 ? 'empty' : 'ambiguous');
+  // ambiguousAsFilled models a human reviewer who looks at a faint mark and judges it intentional.
+  const classify = (v: number) => (v < 100 ? 'filled' : v > 170 ? 'empty' : opts.ambiguousAsFilled ? 'filled' : 'ambiguous');
   const issues: string[] = [];
   let roll = '';
   for (let d = 0; d < ROLL_DIGITS; d++) {

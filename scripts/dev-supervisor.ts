@@ -27,6 +27,7 @@ const defs: Omit<Proc, 'restarts'>[] = [
   ...Array.from({ length: replicas('admitcard-worker', 2) }, (_, i) => ({ name: `admitcard-worker-${i + 1}`, script: 'src/services/admitcard/worker.ts' })),
   ...Array.from({ length: replicas('ingest-worker', 2) }, (_, i) => ({ name: `ingest-worker-${i + 1}`, script: 'src/services/exam/worker.ts' })),
   ...Array.from({ length: replicas('scoring-worker', 2) }, (_, i) => ({ name: `scoring-worker-${i + 1}`, script: 'src/services/evaluation/worker.ts' })),
+  ...Array.from({ length: replicas('department-worker', 1) }, (_, i) => ({ name: `department-worker-${i + 1}`, script: 'src/services/result/worker.ts' })),
   ...Array.from({ length: replicas('notification-worker', 1) }, (_, i) => ({ name: `notification-worker-${i + 1}`, script: 'src/services/notification/worker.ts' })),
 ];
 const only = process.env.ONLY?.split(',');

@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #14213D;
+  --color-navy-700: #1d2f55;
+  --color-royal: #2457C5;
+  --color-royal-600: #1f4bab;
+  --color-royal-50: #eef3fd;
+  --color-canvas: #F5F7FB;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-canvas text-slate-800 antialiased; font-feature-settings: "cv11", "ss01"; }
+.card { @apply bg-white rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(16,24,40,0.04)]; }
+.label { @apply text-xs font-medium uppercase tracking-wide text-slate-500; }
+.input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-royal focus:ring-2 focus:ring-royal/20 disabled:bg-slate-50; }
+.tnum { font-variant-numeric: tabular-nums; }
+@keyframes shimmer { 0% { background-position: -400px 0 } 100% { background-position: 400px 0 } }
+.skeleton { background: linear-gradient(90deg, #eef1f6 25%, #e3e8f0 37%, #eef1f6 63%); background-size: 800px 100%; animation: shimmer 1.4s ease infinite; @apply rounded-md; }
